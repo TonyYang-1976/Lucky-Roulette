@@ -1,0 +1,1058 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>歡樂隨機抽籤輪盤 (預設項目+CSV備份)</title>
+    
+    <!-- 引入 Tailwind CSS 以進行快速樣式設計 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 引入 Tone.js 用於音效 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.7.77/Tone.js"></script>
+    
+    <!-- 引入 Confetti.js 用於慶祝動畫 -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.5.1/dist/confetti.browser.min.js"></script>
+
+    <style>
+        /* 基本樣式，確保跨平台外觀一致且美觀 */
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Microsoft JhengHei", "Helvetica Neue", sans-serif;
+            background: #f0f4ff; /* 淡雅的背景色 */
+        }
+        input, textarea, button {
+            font-family: inherit;
+        }
+        #game-area { display: flex; justify-content: center; align-items: center; }
+        #wheel-container { position: relative; width: 80vw; height: 80vw; max-width: 450px; max-height: 450px; cursor: pointer; flex-shrink: 0; }
+        #wheel { 
+            width: 100%; 
+            height: 100%; 
+            border-radius: 50%; 
+            /* 更新：使用更具戲劇性的動畫曲線，啟動快，結束慢，並延長時間增加懸念 */
+            transition: transform 8s cubic-bezier(0.23, 1, 0.32, 1); 
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1), 0 0 0 10px white, 0 0 0 12px #a8b8ff; 
+        }
+        #pointer { position: absolute; top: 50%; right: -10px; transform: translateY(-50%); width: 0; height: 0; border-top: 20px solid transparent; border-bottom: 20px solid transparent; border-right: 40px solid #ff4b4b; z-index: 10; filter: drop-shadow(2px 0px 3px rgba(0,0,0,0.2)); }
+        #wheel-center { position: absolute; top: 50%; left: 50%; width: 50px; height: 50px; background: white; border-radius: 50%; transform: translate(-50%, -50%); z-index: 5; box-shadow: 0 0 10px rgba(0,0,0,0.1); }
+        #lever-container { width: 60px; height: 200px; position: absolute; left: 100%; top: 50%; transform: translateY(-50%); margin-left: 20px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+        #lever-base { width: 50px; height: 60px; background: linear-gradient(145deg, #d4d4d4, #fcfcfc); border-radius: 10px; position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); box-shadow: inset 0 2px 5px rgba(0,0,0,0.2), 0 2px 3px rgba(0,0,0,0.2); }
+        #lever-stick { width: 12px; height: 120px; background: #888; border-radius: 6px; position: absolute; bottom: 45px; left: 50%; transform-origin: bottom center; transform: translateX(-50%); transition: transform 0.3s cubic-bezier(0.68, -0.55, 0.27, 1.55); box-shadow: inset 0 0 3px rgba(0,0,0,0.3); }
+        #lever-handle { width: 40px; height: 40px; background: radial-gradient(circle at 12px 12px, #ff7b7b, #f00); border-radius: 50%; position: absolute; top: -20px; left: 50%; transform: translateX(-50%); box-shadow: 0 2px 4px rgba(0,0,0,0.3); }
+        #lever-container.pulled #lever-stick { transform: translateX(-50%) rotate(45deg); }
+        #result-modal { transition: opacity 0.3s ease-in-out, transform 0.3s ease-in-out; }
+        [contenteditable]:focus { outline: 2px solid #a8b8ff; border-radius: 8px; box-shadow: 0 0 10px rgba(168, 184, 255, 0.5); }
+        .bulb { position: absolute; width: 20px; height: 20px; border-radius: 50%; z-index: 20; animation: color-change 2s linear infinite; }
+        @keyframes color-change {
+            0%, 100% { background-color: #ff0055; box-shadow: 0 0 10px #ff0055, 0 0 20px #ff0055; }
+            20%      { background-color: #00ff99; box-shadow: 0 0 10px #00ff99, 0 0 20px #00ff99; }
+            40%      { background-color: #ff9900; box-shadow: 0 0 10px #ff9900, 0 0 20px #ff9900; }
+            60%      { background-color: #0099ff; box-shadow: 0 0 10px #0099ff, 0 0 20px #0099ff; }
+            80%      { background-color: #cc00ff; box-shadow: 0 0 10px #cc00ff, 0 0 20px #cc00ff; }
+        }
+        /* 拖曳區域樣式 */
+        #drop-zone {
+            border: 3px dashed #cbd5e1;
+            border-radius: 1.5rem;
+            padding: 2rem;
+            text-align: center;
+            cursor: pointer;
+            transition: background-color 0.2s ease-in-out, border-color 0.2s ease-in-out;
+        }
+        #drop-zone.dragover {
+            background-color: #e0e7ff;
+            border-color: #818cf8;
+        }
+        /* 拉霸火花效果 */
+        .spark {
+            position: absolute;
+            bottom: 60px; /* 從拉霸底部冒出 */
+            left: 50%;
+            width: 8px;
+            height: 8px;
+            background: #ffd700; /* 金色 */
+            border-radius: 50%;
+            pointer-events: none;
+            opacity: 1;
+            z-index: 10;
+            animation: fly-out 0.6s ease-out forwards;
+        }
+        /* 火花飛散動畫 */
+        @keyframes fly-out {
+            0% {
+                transform: translate(-50%, 0) scale(1.5);
+                opacity: 1;
+            }
+            100% {
+                /* 使用 JS 設定的變數來決定最終位置 */
+                transform: translate(var(--tx), var(--ty)) scale(0);
+                opacity: 0;
+            }
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-blue-100 to-purple-200 min-h-screen flex flex-col items-center justify-center p-4">
+
+    <div class="w-full max-w-4xl mx-auto bg-white/70 backdrop-blur-sm rounded-3xl shadow-2xl p-4 md:p-8">
+        <div class="flex flex-col gap-8 items-center">
+            
+            <!-- 上方：遊戲區 -->
+            <div class="flex flex-col items-center justify-center w-full">
+                <h1 id="main-title" contenteditable="true" class="text-4xl md:text-5xl font-bold text-gray-800 mb-6 text-center px-4 py-2 transition-all"></h1>
+                <div id="game-area">
+                    <div id="wheel-container">
+                        <div id="pointer"></div>
+                        <canvas id="wheel"></canvas>
+                        <div id="wheel-center"></div>
+                        <div id="lever-container">
+                            <div id="lever-base"></div>
+                            <div id="lever-stick">
+                                <div id="lever-handle"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <p id="hint-text" class="text-center text-gray-500 mt-8 text-sm"></p>
+            </div>
+
+            <!-- 下方：控制區 (預設隱藏) -->
+            <div id="edit-section" class="flex flex-col w-full max-w-3xl transition-all duration-700 ease-in-out max-h-0 overflow-hidden opacity-0">
+                <h2 id="edit-section-title" class="text-2xl font-semibold text-gray-700 mb-3 text-center"></h2>
+                
+                <!-- 目前選項區 -->
+                <div id="current-options-area" class="mt-4">
+                    <h3 id="current-options-title" class="text-xl font-semibold text-gray-700 mb-3 text-center"></h3>
+                    <div id="options-container" class="space-y-2">
+                        <!-- 選項將動態插入此處 -->
+                    </div>
+                    <button id="add-option-button" class="mt-4 w-full flex items-center justify-center gap-2 py-2 px-4 bg-blue-100 text-blue-700 font-semibold rounded-lg hover:bg-blue-200 transition-colors">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clip-rule="evenodd" /></svg>
+                        <span id="add-option-text"></span>
+                    </button>
+                    <button id="save-as-preset-button" class="mt-2 w-full flex items-center justify-center gap-2 py-2 px-4 bg-purple-100 text-purple-700 font-semibold rounded-lg hover:bg-purple-200 transition-colors">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path d="M5 4a2 2 0 012-2h6a2 2 0 012 2v1H5V4zM5 8h10a1 1 0 011 1v6a1 1 0 01-1 1H5a1 1 0 01-1-1V9a1 1 0 011-1z" /></svg>
+                        <span id="save-as-preset-text"></span>
+                    </button>
+                    <p id="percentage-status" class="text-center text-gray-600 mt-4 font-semibold"></p>
+                </div>
+
+                <!-- 預設項目區 -->
+                <div id="presets-area" class="border-t my-6 pt-6 hidden">
+                    <h3 id="presets-title" class="text-xl font-semibold text-gray-700 mb-3 text-center"></h3>
+                    <div id="presets-container" class="space-y-2">
+                        <!-- 預設項目按鈕將動態插入此處 -->
+                    </div>
+                </div>
+                
+                <!-- CSV 備份區 -->
+                <div class="mt-8 border-t pt-6">
+                    <h3 id="import-export-title" class="text-xl font-semibold text-gray-700 mb-4 text-center"></h3>
+                    <div id="drop-zone">
+                        <div class="flex flex-col items-center justify-center gap-2 text-gray-600">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1"><path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" /></svg>
+                            <p id="drop-zone-text" class="font-semibold"></p>
+                            <p id="drop-zone-subtext" class="text-sm text-gray-500"></p>
+                        </div>
+                    </div>
+                    <input type="file" id="file-input" class="hidden" accept=".csv">
+                    <button id="export-csv-button" class="mt-4 w-full flex items-center justify-center gap-2 py-3 px-4 bg-green-600 text-white font-bold rounded-lg hover:bg-green-700 transition-colors shadow-lg hidden">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clip-rule="evenodd" /></svg>
+                        <span id="export-csv-text"></span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 結果彈出視窗 -->
+    <div id="result-modal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 opacity-0 pointer-events-none transform scale-95">
+        <div id="modal-content-wrapper" class="relative w-[clamp(320px,90vw,560px)]" style="aspect-ratio: 16 / 9;">
+            <div class="bg-white rounded-2xl shadow-xl p-8 text-center w-full h-full relative z-10 flex flex-col justify-center items-center">
+                <h2 id="result-title" class="text-2xl font-semibold text-gray-600 mb-2"></h2>
+                <p id="result-text" class="font-bold text-5xl my-4 py-2 text-transparent bg-clip-text bg-gradient-to-r from-purple-600 to-pink-600"></p>
+                <button id="close-modal-button" class="bg-gray-600 hover:bg-gray-700 text-white text-xl font-semibold px-8 py-3 rounded-full shadow-md transform hover:scale-105 transition-transform duration-300 mt-4"></button>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        // --- 程式碼開始 ---
+
+        // 獲取 DOM 元素
+        const wheelContainer = document.getElementById('wheel-container');
+        const wheelCanvas = document.getElementById('wheel');
+        const leverContainer = document.getElementById('lever-container');
+        const editSection = document.getElementById('edit-section');
+        const mainTitle = document.getElementById('main-title');
+        const presetsArea = document.getElementById('presets-area');
+        const presetsContainer = document.getElementById('presets-container');
+        const optionsContainer = document.getElementById('options-container');
+        const addOptionButton = document.getElementById('add-option-button');
+        const saveAsPresetButton = document.getElementById('save-as-preset-button');
+        const resultModal = document.getElementById('result-modal');
+        const modalContentWrapper = document.getElementById('modal-content-wrapper');
+        const resultText = document.getElementById('result-text');
+        const closeModalButton = document.getElementById('close-modal-button');
+        const percentageStatus = document.getElementById('percentage-status');
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('file-input');
+        const exportCsvButton = document.getElementById('export-csv-button');
+        const ctx = wheelCanvas.getContext('2d');
+
+        // 輪盤選項和顏色
+        let options = []; // { name: string, percentage: number }
+        const colors = ["#ffc8dd", "#ffafcc", "#bde0fe", "#a2d2ff", "#cdb4db", "#fcf6bd", "#d0f4de", "#a9def9"];
+        
+        let currentRotation = 0;
+        let isSpinning = false;
+        let isModalOpen = false;
+        let localPresets = {}; // 用於儲存所有預設項目
+        
+        // 初始化音效合成器
+        let synth, gearClickSound;
+
+        // SVG 圖示
+        const lockIconSVG = `<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clip-rule="evenodd" /></svg>`;
+        const unlockIconSVG = `<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path d="M10 2a5 5 0 00-5 5v2a2 2 0 00-2 2v5a2 2 0 002 2h10a2 2 0 002-2v-5a2 2 0 00-2-2V7a5 5 0 00-5-5zm0 9a3 3 0 100-6 3 3 0 000 6z" /><path d="M10 2a5 5 0 00-5 5v2a2 2 0 00-2 2v5a2 2 0 002 2h10a2 2 0 002-2v-5a2 2 0 00-2-2V7a5 5 0 00-5-5zm-3 5V7a3 3 0 016 0v2H7z" /></svg>`;
+        const trashIconSVG = `<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>`;
+
+        // 語言翻譯資料
+        const translations = {
+            en: {
+                mainTitle: "Lucky Wheel",
+                editTitle: "Edit Panel",
+                presetsTitle: "Preset Slots",
+                currentOptionsTitle: "Currently Loaded Options",
+                presetLabel: "Preset",
+                load: "Load",
+                update: "Record",
+                updated: "Recorded!",
+                delete: "Clear",
+                saveAsPreset: "Save as New Preset",
+                importExportTitle: "Backup & Restore Presets",
+                dropZoneText: "Drag & drop a .csv backup file here",
+                dropZoneSubtext: "or double-click to select a file",
+                exportCsv: "Export All Presets to CSV",
+                addOption: "Add Option",
+                totalSum: "Current Total:",
+                startHint: "Press E to edit, press Space/PgUp/PgDn or pull the lever to start!",
+                congrats: "Congratulations! You got...",
+                close: "Close",
+                optionNamePlaceholder: "Option Name",
+                alertMessage: "Total percentage is not 100%. Please adjust and try again!",
+                noSlotsMessage: "No empty preset slots available. Please clear one first.",
+                csvErrorTitle: "CSV Import Error",
+                csvErrorMessage: "Could not process the CSV file. Please ensure it has 5 columns: Slot, PresetName, OptionName, Percentage, Locked.",
+                defaultOptions: [
+                    { name: 'Lunch Choice', data: [
+                        { name: 'Beef Bowl', percentage: null, locked: false },
+                        { name: 'Ramen', percentage: null, locked: false },
+                        { name: 'Bento Box', percentage: null, locked: false },
+                    ]},
+                    { name: 'Prize Draw', data: [
+                        { name: 'First Prize', percentage: 1, locked: true },
+                        { name: 'Second Prize', percentage: 9, locked: true },
+                        { name: 'Thanks', percentage: null, locked: false },
+                    ]}
+                ]
+            },
+            'zh-TW': {
+                mainTitle: "歡樂抽籤輪盤",
+                editTitle: "編輯面板",
+                presetsTitle: "預設項目",
+                currentOptionsTitle: "目前選項",
+                presetLabel: "預設",
+                load: "加載",
+                update: "紀錄",
+                updated: "已紀錄!",
+                delete: "清空",
+                saveAsPreset: "儲存為新預設",
+                importExportTitle: "備份與還原預設項目",
+                dropZoneText: "拖曳 .csv 備份檔到此處",
+                dropZoneSubtext: "或雙擊選擇檔案",
+                exportCsv: "將所有預設項目匯出為 CSV",
+                addOption: "新增加選項",
+                totalSum: "目前總和：",
+                startHint: "按 E 鍵顯示/隱藏編輯版面，按空白鍵或點擊拉霸、PgUp、PgDn 開始！",
+                congrats: "恭喜！抽中了...",
+                close: "關閉",
+                optionNamePlaceholder: "選項名稱",
+                alertMessage: "總百分比不是100%，請調整後再開始！",
+                noSlotsMessage: "沒有可用的預設欄位，請先清空一個。",
+                csvErrorTitle: "CSV 匯入錯誤",
+                csvErrorMessage: "無法處理此 CSV 檔案。請確保檔案包含五個欄位：欄位編號, 預設名稱, 選項名稱, 百分比, 是否鎖定。",
+                defaultOptions: [
+                    { name: '午餐吃什麼', data: [
+                        { name: '牛肉丼飯', percentage: null, locked: false },
+                        { name: '豚骨拉麵', percentage: null, locked: false },
+                        { name: '便利商店', percentage: null, locked: false },
+                    ]},
+                    { name: '抽獎活動', data: [
+                        { name: '頭獎', percentage: 1, locked: true },
+                        { name: '二獎', percentage: 9, locked: true },
+                        { name: '銘謝惠顧', percentage: null, locked: false },
+                    ]}
+                ]
+            }
+        };
+        const userLang = navigator.language || navigator.userLanguage;
+        const lang = userLang.startsWith('zh') ? 'zh-TW' : 'en';
+        const t = translations[lang];
+
+        // 核心功能：更新選項狀態、UI並重繪輪盤
+        const updateAndRender = () => {
+            const optionRows = optionsContainer.querySelectorAll('.option-row');
+            let lockedPercentage = 0;
+            let unlockedCount = 0;
+
+            const parsedOptions = Array.from(optionRows).map(row => {
+                const nameInput = row.querySelector('.option-name');
+                const percentageInput = row.querySelector('.option-percentage');
+                const lockButton = row.querySelector('.lock-button');
+                
+                const name = nameInput.value.trim();
+                const locked = lockButton.dataset.locked === 'true';
+                let percentage = parseFloat(percentageInput.value);
+
+                if (locked && !isNaN(percentage)) {
+                    lockedPercentage += percentage;
+                } else {
+                    unlockedCount++;
+                }
+                return { name, percentage, locked };
+            });
+
+            const remainingPercentage = 100 - lockedPercentage;
+            const share = unlockedCount > 0 ? Math.max(0, remainingPercentage / unlockedCount) : 0;
+            
+            options = [];
+            optionRows.forEach((row, index) => {
+                const currentOption = parsedOptions[index];
+                const percentageInput = row.querySelector('.option-percentage');
+                
+                let finalPercentage = currentOption.percentage;
+                if (!currentOption.locked) {
+                    finalPercentage = share;
+                    percentageInput.value = share.toFixed(2);
+                }
+                options.push({ name: currentOption.name, percentage: finalPercentage });
+            });
+
+            const totalPercentage = options.reduce((sum, opt) => sum + opt.percentage, 0);
+            percentageStatus.textContent = `${t.totalSum} ${totalPercentage.toFixed(2)}%`;
+            percentageStatus.classList.toggle('text-red-500', Math.abs(totalPercentage - 100) > 0.01);
+
+            drawWheel();
+        };
+
+        // 創建一個選項輸入列
+        const createOptionRow = (name = '', percentage = null, locked = false) => {
+            const row = document.createElement('div');
+            row.className = 'option-row flex items-center gap-2';
+            
+            const isUnlocked = percentage === null || !locked;
+
+            row.innerHTML = `
+                <input type="text" class="option-name flex-grow p-2 border rounded-md" value="${name}" placeholder="${t.optionNamePlaceholder}">
+                <div class="relative w-32">
+                    <input type="number" class="option-percentage w-full p-2 border rounded-md pr-8" value="${isUnlocked ? '' : percentage.toFixed(2)}" ${isUnlocked ? 'disabled' : ''} min="0" max="100" step="0.01">
+                    <span class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">%</span>
+                </div>
+                <button class="lock-button p-2 rounded-md ${locked ? 'bg-indigo-200 text-indigo-700' : 'bg-gray-200 text-gray-600'} hover:bg-opacity-80 transition-colors" data-locked="${locked}">
+                    ${locked ? lockIconSVG : unlockIconSVG}
+                </button>
+                <button class="delete-button p-2 rounded-md bg-red-100 text-red-600 hover:bg-red-200 transition-colors">
+                    ${trashIconSVG}
+                </button>
+            `;
+
+            row.querySelector('.option-name').addEventListener('input', updateAndRender);
+            row.querySelector('.option-percentage').addEventListener('input', updateAndRender);
+            row.querySelector('.delete-button').addEventListener('click', () => {
+                row.remove();
+                updateAndRender();
+            });
+            row.querySelector('.lock-button').addEventListener('click', (e) => {
+                const button = e.currentTarget;
+                const percentageInput = row.querySelector('.option-percentage');
+                const isCurrentlyLocked = button.dataset.locked === 'true';
+
+                button.dataset.locked = !isCurrentlyLocked;
+                percentageInput.disabled = isCurrentlyLocked;
+                button.innerHTML = !isCurrentlyLocked ? lockIconSVG : unlockIconSVG;
+                button.classList.toggle('bg-indigo-200', !isCurrentlyLocked);
+                button.classList.toggle('text-indigo-700', !isCurrentlyLocked);
+                button.classList.toggle('bg-gray-200', isCurrentlyLocked);
+                button.classList.toggle('text-gray-600', isCurrentlyLocked);
+                
+                updateAndRender();
+            });
+
+            optionsContainer.appendChild(row);
+        };
+
+        // 繪製輪盤的函數
+        const drawWheel = () => {
+            const numOptions = options.length;
+            const totalPercentage = options.reduce((sum, opt) => sum + (opt.percentage || 0), 0);
+            
+            ctx.clearRect(0, 0, wheelCanvas.width, wheelCanvas.height);
+
+            if (numOptions === 0 || totalPercentage <= 0) {
+                ctx.beginPath();
+                const emptyRadius = Math.max(0, wheelCanvas.width / 2 - 5);
+                ctx.arc(wheelCanvas.width / 2, wheelCanvas.height / 2, emptyRadius, 0, 2 * Math.PI);
+                ctx.fillStyle = '#f0f0f0';
+                ctx.fill();
+                ctx.save();
+                ctx.fillStyle = '#999';
+                ctx.font = `bold ${wheelCanvas.width / 20}px sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(t.addOption, wheelCanvas.width / 2, wheelCanvas.height / 2);
+                ctx.restore();
+                return;
+            }
+
+            const canvasSize = wheelCanvas.width;
+            const radius = canvasSize / 2;
+            let currentAngle = 0;
+            
+            for (let i = 0; i < numOptions; i++) {
+                const option = options[i];
+                const arcSize = ((option.percentage || 0) / 100) * (2 * Math.PI);
+                if (arcSize <= 0) continue;
+                
+                ctx.beginPath();
+                ctx.fillStyle = colors[i % colors.length];
+                ctx.moveTo(radius, radius);
+                const segmentRadius = Math.max(0, radius - 5);
+                ctx.arc(radius, radius, segmentRadius, currentAngle, currentAngle + arcSize);
+                ctx.closePath();
+                ctx.fill();
+
+                ctx.save();
+                
+                const text = option.name;
+                const textAngle = currentAngle + arcSize / 2;
+                const textRadius = radius * 0.65;
+                const fontSize = Math.min(16, radius / 12);
+                const textFont = `bold ${fontSize}px sans-serif`;
+                ctx.font = textFont;
+                const textWidth = ctx.measureText(text).width;
+                const arcLengthAtText = textRadius * arcSize;
+                
+                ctx.fillStyle = '#1f2937';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+
+                if (arcLengthAtText < textWidth + 10 && text.length > 1) {
+                    const lineHeight = fontSize * 1.2;
+                    const startRadius = radius * 0.4;
+                    for (let j = 0; j < text.length; j++) {
+                        const char = text[j];
+                        const charRadius = startRadius + j * lineHeight;
+                        const x = radius + Math.cos(textAngle) * charRadius;
+                        const y = radius + Math.sin(textAngle) * charRadius;
+                        
+                        ctx.save();
+                        ctx.translate(x, y);
+                        ctx.rotate(textAngle + Math.PI / 2);
+                        ctx.fillText(char, 0, 0);
+                        ctx.restore();
+                    }
+                } else {
+                    ctx.translate(radius + Math.cos(textAngle) * textRadius, radius + Math.sin(textAngle) * textRadius);
+                    ctx.rotate(textAngle + Math.PI / 2);
+                    ctx.fillText(text, 0, 0);
+                }
+                
+                ctx.restore();
+                currentAngle += arcSize;
+            }
+        };
+
+        // 創建拉霸火花效果
+        const createLeverSparks = () => {
+            const leverContainer = document.getElementById('lever-container');
+            const sparkCount = 15; // 火花數量
+
+            for (let i = 0; i < sparkCount; i++) {
+                const spark = document.createElement('div');
+                spark.className = 'spark';
+
+                // 隨機產生火花的最終位置
+                const angle = (Math.random() - 0.5) * Math.PI; // -90 to +90 degrees
+                const distance = Math.random() * 80 + 20; // 飛行距離
+                const translateX = Math.cos(angle) * distance;
+                const translateY = Math.sin(angle) * distance * -1; // 主要向上飛
+
+                // 將隨機位置設定為 CSS 變數
+                spark.style.setProperty('--tx', `${translateX}px`);
+                spark.style.setProperty('--ty', `${translateY}px`);
+
+                // 隨機變換顏色
+                spark.style.background = Math.random() > 0.3 ? '#ffd700' : '#ff9900';
+                
+                leverContainer.appendChild(spark);
+
+                // 動畫結束後移除元素
+                spark.addEventListener('animationend', () => {
+                    spark.remove();
+                });
+            }
+        };
+
+        // 處理旋轉邏輯
+        const handleSpin = () => {
+            isSpinning = true;
+            if(synth) synth.triggerAttackRelease("C4", "8n", Tone.now());
+
+            const randomExtraRotation = Math.random() * 360;
+            const fullRotations = 5 * 360;
+            const targetRotation = currentRotation + fullRotations + randomExtraRotation;
+            const initialRotation = currentRotation;
+            
+            wheelCanvas.style.transform = `rotate(${targetRotation}deg)`;
+            currentRotation = targetRotation;
+
+            // 啟動與視覺同步的音效循環
+            startDynamicSoundLoop(initialRotation, targetRotation);
+
+            wheelCanvas.addEventListener('transitionend', () => {
+                const actualRotation = currentRotation % 360;
+                const pointerAngle = 0;
+                const finalAngleDegrees = (360 - actualRotation + pointerAngle) % 360;
+                const finalPercentage = finalAngleDegrees / 3.6;
+
+                let accumulatedPercentage = 0;
+                let winner = options[options.length - 1];
+
+                for (const option of options) {
+                    accumulatedPercentage += option.percentage;
+                    if (finalPercentage < accumulatedPercentage) {
+                        winner = option;
+                        break;
+                    }
+                }
+                
+                showResult(winner.name);
+                isSpinning = false;
+            }, { once: true });
+        };
+
+        // 啟動旋轉序列
+        const startSpinSequence = () => {
+            if (isSpinning || isModalOpen || options.length === 0) return;
+            const totalPercentage = options.reduce((sum, opt) => sum + opt.percentage, 0);
+            if (Math.abs(totalPercentage - 100) > 0.01) {
+                alert(t.alertMessage);
+                return;
+            }
+
+            leverContainer.classList.add('pulled');
+            createLeverSparks(); // 產生火花
+            setTimeout(() => {
+                leverContainer.classList.remove('pulled');
+            }, 400);
+
+            handleSpin();
+        };
+        
+        // --- 動態音效邏輯 ---
+        // 貝茲曲線函數 (對應 CSS 的 cubic-bezier(0.23, 1, 0.32, 1))
+        const cubicBezier = (t, p1x, p1y, p2x, p2y) => {
+            // 原始的 cubic-bezier 公式需要解三次方程式，這裡用一個近似的查找表或簡化計算
+            // 為了簡單起見，我們用一個數學函數來模擬 "ease-out" 的效果，這比精確的貝茲曲線更容易實現
+            return 1 - Math.pow(1 - t, 4); // 這是一個 easeOutQuart 函數，效果類似
+        };
+
+        const startDynamicSoundLoop = (initialRotation, targetRotation) => {
+            let startTime = null;
+            const duration = 8000; // 必須與 CSS transition-duration 一致
+            let lastTriggerAngle = initialRotation;
+
+            const soundLoop = (timestamp) => {
+                if (!isSpinning) return; // 如果旋轉已停止，則退出循環
+                if (!startTime) startTime = timestamp;
+
+                const elapsedTime = timestamp - startTime;
+                const progress = Math.min(elapsedTime / duration, 1);
+                
+                // 使用貝茲曲線計算緩和過的進度
+                const easedProgress = cubicBezier(progress, 0.23, 1, 0.32, 1);
+                
+                const totalRotation = targetRotation - initialRotation;
+                const currentAnimatedRotation = initialRotation + totalRotation * easedProgress;
+
+                // 根據當前轉動的角度決定是否播放音效
+                const angleDelta = currentAnimatedRotation - lastTriggerAngle;
+                
+                // 根據轉速調整音效觸發閾值，轉得越慢，閾值越小，音效越密集
+                const speed = (1 - easedProgress); // 速度從 1 降到 0
+                const angleThreshold = 5 + (speed * 20); // 角度閾值從 25 度變化到 5 度
+
+                if (angleDelta >= angleThreshold) {
+                    if(gearClickSound) gearClickSound.triggerAttackRelease("64n");
+                    lastTriggerAngle = currentAnimatedRotation;
+                }
+
+                if (progress < 1) {
+                    requestAnimationFrame(soundLoop);
+                }
+            };
+
+            requestAnimationFrame(soundLoop);
+        };
+
+
+        // 勝利音效
+        const playVictorySound = () => {
+            if(!Tone) return;
+            const tempVictorySynth = new Tone.PolySynth(Tone.Synth).toDestination();
+            tempVictorySynth.volume.value = -6;
+            const now = Tone.now();
+            tempVictorySynth.triggerAttackRelease(["C5", "E5", "G5"], "8n", now);
+            tempVictorySynth.triggerAttackRelease(["D5", "F5", "A5"], "8n", now + 0.2);
+            tempVictorySynth.triggerAttackRelease(["E5", "G5", "B5"], "4n", now + 0.4);
+            setTimeout(() => {
+                tempVictorySynth.dispose();
+            }, 1000);
+        };
+
+        // 創建霓虹燈
+        const createLights = () => {
+            const wrapper = document.getElementById('modal-content-wrapper');
+            wrapper.querySelectorAll('.bulb').forEach(b => b.remove()); 
+
+            const bulbSize = 20;
+            const boxWidth = wrapper.offsetWidth;
+            const boxHeight = wrapper.offsetHeight;
+            
+            const numBulbsX = Math.floor(boxWidth / (bulbSize + 4));
+            const numBulbsY = Math.floor(boxHeight / (bulbSize + 4));
+            
+            const bulbsData = [];
+
+            for (let i = 0; i < numBulbsX; i++) bulbsData.push({ left: `${(i / (numBulbsX - 1)) * 100}%`, top: `-${bulbSize / 2}px`, transform: 'translateX(-50%)' });
+            for (let i = 0; i < numBulbsY; i++) bulbsData.push({ right: `-${bulbSize / 2}px`, top: `${(i / (numBulbsY - 1)) * 100}%`, transform: 'translateY(-50%)' });
+            for (let i = numBulbsX - 1; i >= 0; i--) bulbsData.push({ left: `${(i / (numBulbsX - 1)) * 100}%`, bottom: `-${bulbSize / 2}px`, transform: 'translateX(-50%)' });
+            for (let i = numBulbsY - 1; i >= 0; i--) bulbsData.push({ left: `-${bulbSize / 2}px`, top: `${(i / (numBulbsY - 1)) * 100}%`, transform: 'translateY(-50%)' });
+
+            const totalBulbs = bulbsData.length;
+            const animationDuration = 2;
+
+            bulbsData.forEach((data, index) => {
+                const bulb = document.createElement('div');
+                bulb.className = 'bulb';
+                Object.assign(bulb.style, data);
+                bulb.style.animationDelay = `${(index / totalBulbs) * -animationDuration}s`;
+                wrapper.appendChild(bulb);
+            });
+        };
+
+        // 移除霓虹燈
+        const removeLights = () => {
+            document.getElementById('modal-content-wrapper').querySelectorAll('.bulb').forEach(b => b.remove());
+        };
+
+        const closeEventHandler = (e) => {
+            if (e.type === 'keydown' && (e.key === ' ' || e.key === 'PageUp' || e.key === 'PageDown')) {
+                e.preventDefault();
+            }
+            closeModal();
+        };
+
+        // 顯示結果彈窗
+        const showResult = (winnerName) => {
+            isModalOpen = true;
+            playVictorySound();
+            if(window.confetti) window.confetti({ particleCount: 150, spread: 90, origin: { y: 0.6 } });
+            resultText.textContent = winnerName;
+            
+            const wheelDiameter = wheelContainer.clientWidth;
+            modalContentWrapper.style.maxWidth = `${wheelDiameter}px`;
+            
+            resultModal.classList.remove('opacity-0', 'pointer-events-none', 'scale-95');
+            
+            setTimeout(() => {
+                createLights();
+                window.addEventListener('keydown', closeEventHandler, { once: true });
+                window.addEventListener('mousedown', closeEventHandler, { once: true });
+            }, 50);
+        };
+
+        // 關閉結果彈窗
+        const closeModal = () => {
+            if (!isModalOpen) return;
+            isModalOpen = false;
+            resultModal.classList.add('opacity-0', 'pointer-events-none', 'scale-95');
+            removeLights();
+            window.removeEventListener('keydown', closeEventHandler);
+            window.removeEventListener('mousedown', closeEventHandler);
+        };
+
+        // 設置畫布尺寸
+        const setupCanvas = () => {
+            const size = document.getElementById('wheel-container').clientWidth;
+            wheelCanvas.width = size;
+            wheelCanvas.height = size;
+            drawWheel();
+        };
+
+        // 初始化預設選項
+        const initializeDefaultPresets = () => {
+            t.defaultOptions.forEach((preset, index) => {
+                const slot = index + 1;
+                localPresets[slot] = { name: preset.name, data: preset.data };
+            });
+            savePresetsToLocalStorage();
+        };
+
+        // 應用翻譯
+        const applyTranslations = () => {
+            document.title = t.mainTitle;
+            mainTitle.textContent = t.mainTitle;
+            document.getElementById('edit-section-title').textContent = t.editTitle;
+            document.getElementById('presets-title').textContent = t.presetsTitle;
+            document.getElementById('current-options-title').textContent = t.currentOptionsTitle;
+            document.getElementById('add-option-text').textContent = t.addOption;
+            document.getElementById('save-as-preset-text').textContent = t.saveAsPreset;
+            document.getElementById('hint-text').textContent = t.startHint;
+            document.getElementById('result-title').textContent = t.congrats;
+            closeModalButton.textContent = t.close;
+            document.getElementById('import-export-title').textContent = t.importExportTitle;
+            document.getElementById('drop-zone-text').textContent = t.dropZoneText;
+            document.getElementById('drop-zone-subtext').textContent = t.dropZoneSubtext;
+            document.getElementById('export-csv-text').textContent = t.exportCsv;
+        };
+
+        // LocalStorage & UI Visibility
+        const savePresetsToLocalStorage = () => {
+            try {
+                localStorage.setItem('roulettePresets', JSON.stringify(localPresets));
+            } catch (e) {
+                console.error("Could not save to localStorage", e);
+            }
+        };
+
+        const loadPresetsFromLocalStorage = () => {
+            try {
+                const savedPresets = localStorage.getItem('roulettePresets');
+                if (savedPresets) {
+                    localPresets = JSON.parse(savedPresets);
+                } else {
+                    initializeDefaultPresets();
+                }
+            } catch (e) {
+                console.error("Could not load from localStorage", e);
+                localPresets = {};
+            }
+        };
+        
+        const updateUIVisibility = () => {
+            const hasPresets = Object.keys(localPresets).length > 0;
+            presetsArea.classList.toggle('hidden', !hasPresets);
+            exportCsvButton.classList.toggle('hidden', !hasPresets);
+        };
+
+
+        // 預設項目功能
+        const updatePresetSlot = (slot) => {
+            const optionRows = optionsContainer.querySelectorAll('.option-row');
+            const presetData = Array.from(optionRows).map(row => {
+                return {
+                    name: row.querySelector('.option-name').value.trim(),
+                    percentage: parseFloat(row.querySelector('.option-percentage').value),
+                    locked: row.querySelector('.lock-button').dataset.locked === 'true'
+                };
+            });
+            
+            const nameSpan = document.querySelector(`.preset-name[data-slot="${slot}"]`);
+            const currentName = nameSpan ? nameSpan.textContent : `${t.presetLabel} ${slot}`;
+
+            if (!localPresets[slot]) {
+                localPresets[slot] = {};
+            }
+            localPresets[slot].name = currentName;
+            localPresets[slot].data = presetData;
+
+            savePresetsToLocalStorage();
+            updatePresetButtonsState();
+            
+            const updateButton = document.querySelector(`.update-preset-btn[data-slot="${slot}"]`);
+            if(updateButton) {
+                updateButton.textContent = t.updated;
+                setTimeout(() => { updateButton.textContent = t.update; }, 2000);
+            }
+        };
+
+        const saveAsNewPreset = () => {
+            let nextSlot = -1;
+            for (let i = 1; i <= 5; i++) {
+                if (!localPresets[i]) {
+                    nextSlot = i;
+                    break;
+                }
+            }
+
+            if (nextSlot === -1) {
+                alert(t.noSlotsMessage);
+                return;
+            }
+            
+            // 直接呼叫更新邏輯，因為它會創建新欄位
+            updatePresetSlot(nextSlot);
+            renderPresetButtons(); // 重新渲染以顯示新欄位
+            loadPreset(nextSlot); // 加載剛創建的預設
+        };
+
+        const deletePreset = (slot) => {
+            delete localPresets[slot];
+            savePresetsToLocalStorage();
+            renderPresetButtons();
+            // 如果清空的是當前載入的項目，則清空編輯區
+            if (optionsContainer.dataset.currentSlot == slot) {
+                optionsContainer.innerHTML = '';
+                updateAndRender();
+            }
+        };
+
+        const loadPreset = (slot) => {
+            const preset = localPresets[slot];
+            optionsContainer.innerHTML = '';
+            optionsContainer.dataset.currentSlot = slot; // 標記當前加載的欄位
+
+            if (preset && Array.isArray(preset.data)) {
+                preset.data.forEach(opt => createOptionRow(opt.name, opt.percentage, opt.locked));
+            }
+            updateAndRender();
+            
+            // 更新按鈕高亮狀態
+            document.querySelectorAll('.load-preset-btn').forEach(btn => {
+                btn.classList.toggle('bg-yellow-300', btn.dataset.slot == slot);
+                btn.classList.toggle('bg-green-200', btn.dataset.slot != slot);
+            });
+        };
+
+        const renderPresetButtons = () => {
+            presetsContainer.innerHTML = '';
+            for (let i = 1; i <= 5; i++) {
+                const presetExists = !!localPresets[i];
+                if (!presetExists) continue; // 只顯示有資料的行
+
+                const row = document.createElement('div');
+                row.className = 'flex items-center justify-between gap-2';
+                const presetName = localPresets[i]?.name || `${t.presetLabel} ${i}`;
+                row.innerHTML = `
+                    <span contenteditable="true" data-slot="${i}" class="preset-name font-semibold text-gray-600 px-2 py-1 rounded-md flex-grow">${presetName}</span>
+                    <div class="flex gap-2 flex-shrink-0">
+                        <button data-slot="${i}" class="load-preset-btn px-4 py-1 bg-green-200 text-green-800 rounded-md hover:bg-green-300">${t.load}</button>
+                        <button data-slot="${i}" class="update-preset-btn px-4 py-1 bg-blue-200 text-blue-800 rounded-md hover:bg-blue-300">${t.update}</button>
+                        <button data-slot="${i}" class="delete-preset-btn px-4 py-1 bg-red-200 text-red-800 rounded-md hover:bg-red-300">${t.delete}</button>
+                    </div>
+                `;
+                presetsContainer.appendChild(row);
+            }
+            updatePresetButtonsState();
+            updateUIVisibility();
+        };
+
+        const updatePresetButtonsState = () => {
+            for (let i = 1; i <= 5; i++) {
+                const loadButton = document.querySelector(`.load-preset-btn[data-slot="${i}"]`);
+                if (loadButton) loadButton.disabled = !localPresets[i];
+                
+                const deleteButton = document.querySelector(`.delete-preset-btn[data-slot="${i}"]`);
+                if (deleteButton) deleteButton.disabled = !localPresets[i];
+
+                const nameSpan = document.querySelector(`.preset-name[data-slot="${i}"]`);
+                if (nameSpan) nameSpan.textContent = localPresets[i]?.name || `${t.presetLabel} ${i}`;
+            }
+        };
+
+        // CSV 處理功能
+        const handleFile = (file) => {
+            if (!file || !file.type.match('text/csv')) {
+                alert(t.csvErrorMessage);
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                try {
+                    const csv = event.target.result;
+                    const lines = csv.split(/\r\n|\n/);
+                    const newPresets = {};
+
+                    // 從第二行開始讀取 (跳過標頭)
+                    for (let i = 1; i < lines.length; i++) {
+                        const line = lines[i];
+                        if (line.trim() === '') continue;
+
+                        const parts = line.split(',');
+                        if (parts.length < 5) continue;
+
+                        const slot = parseInt(parts[0].trim(), 10);
+                        const presetName = parts[1].trim().replace(/^"|"$/g, '').replace(/""/g, '"');
+                        const optionName = parts[2].trim().replace(/^"|"$/g, '').replace(/""/g, '"');
+                        const percentage = parseFloat(parts[3]);
+                        const locked = parts[4].trim().toLowerCase() === 'true';
+                        
+                        if (!newPresets[slot]) {
+                            newPresets[slot] = { name: presetName, data: [] };
+                        }
+                        newPresets[slot].data.push({
+                            name: optionName,
+                            percentage: isNaN(percentage) ? null : percentage,
+                            locked: locked
+                        });
+                    }
+                    localPresets = newPresets;
+                    savePresetsToLocalStorage();
+                    renderPresetButtons();
+                    loadPreset(Object.keys(localPresets)[0] || 1); // 載入第一個匯入的預設
+                } catch (error) {
+                    console.error("CSV parsing error:", error);
+                    alert(t.csvErrorMessage);
+                }
+            };
+            reader.onerror = () => alert(t.csvErrorMessage);
+            reader.readAsText(file, 'UTF-8');
+        };
+
+        const exportToCSV = () => {
+            let csvContent = "data:text/csv;charset=utf-8,\uFEFF"; // \uFEFF for BOM
+            csvContent += "Slot,PresetName,OptionName,Percentage,Locked\r\n"; // CSV 標頭
+
+            Object.keys(localPresets).sort().forEach(slot => {
+                const preset = localPresets[slot];
+                if (preset && preset.data) {
+                    preset.data.forEach(opt => {
+                        const safePresetName = `"${preset.name.replace(/"/g, '""')}"`;
+                        const safeOptionName = `"${opt.name.replace(/"/g, '""')}"`;
+                        const percentage = opt.percentage === null || isNaN(opt.percentage) ? '' : opt.percentage;
+                        csvContent += `${slot},${safePresetName},${safeOptionName},${percentage},${opt.locked}\r\n`;
+                    });
+                }
+            });
+
+            const encodedUri = encodeURI(csvContent);
+            const link = document.createElement("a");
+            link.setAttribute("href", encodedUri);
+            link.setAttribute("download", "roulette_presets_backup.csv");
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        };
+
+        // 頁面載入完成後執行的初始化函數
+        window.onload = () => {
+            // 初始化音效 (需要使用者互動後才能啟動)
+            const initAudio = async () => {
+                if (Tone && !synth) {
+                    await Tone.start();
+                    synth = new Tone.Synth().toDestination();
+                    // 創建齒輪音效
+                    gearClickSound = new Tone.NoiseSynth({
+                        noise: { type: 'white' },
+                        envelope: { attack: 0.001, decay: 0.05, sustain: 0, release: 0.05 }
+                    }).toDestination();
+                    gearClickSound.volume.value = -18;
+                }
+                document.body.removeEventListener('click', initAudio);
+            };
+            document.body.addEventListener('click', initAudio, { once: true });
+
+            applyTranslations();
+            loadPresetsFromLocalStorage();
+            renderPresetButtons();
+            
+            // 決定初始載入哪個畫面
+            const firstPresetKey = Object.keys(localPresets)[0];
+            if (firstPresetKey) {
+                loadPreset(firstPresetKey);
+            } else {
+                // 如果連 localstorage 都沒有，則清空
+                optionsContainer.innerHTML = '';
+                updateAndRender();
+            }
+
+            setupCanvas();
+            
+            // 事件監聽器
+            leverContainer.addEventListener('click', startSpinSequence);
+            addOptionButton.addEventListener('click', () => createOptionRow());
+            saveAsPresetButton.addEventListener('click', saveAsNewPreset);
+            closeModalButton.addEventListener('click', closeModal);
+            exportCsvButton.addEventListener('click', exportToCSV);
+
+            presetsContainer.addEventListener('click', (e) => {
+                const slot = e.target.dataset.slot;
+                if (!slot) return;
+                if (e.target.classList.contains('load-preset-btn')) loadPreset(slot);
+                else if (e.target.classList.contains('update-preset-btn')) updatePresetSlot(slot);
+                else if (e.target.classList.contains('delete-preset-btn')) deletePreset(slot);
+            });
+
+            presetsContainer.addEventListener('focusout', (e) => {
+                if (e.target.classList.contains('preset-name')) {
+                    const slot = e.target.dataset.slot;
+                    const newName = e.target.textContent.trim() || `${t.presetLabel} ${slot}`;
+                    if (localPresets[slot]) {
+                        localPresets[slot].name = newName;
+                        savePresetsToLocalStorage(); // 名稱變更時也儲存
+                    }
+                }
+            });
+
+            presetsContainer.addEventListener('keydown', (e) => {
+                if (e.target.classList.contains('preset-name') && e.key === 'Enter') {
+                    e.preventDefault();
+                    e.target.blur();
+                }
+            });
+
+            // 拖曳區域事件
+            dropZone.addEventListener('dblclick', () => fileInput.click());
+            dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+            dropZone.addEventListener('dragleave', (e) => { e.preventDefault(); dropZone.classList.remove('dragover'); });
+            dropZone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                dropZone.classList.remove('dragover');
+                if (e.dataTransfer.files && e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+            });
+            fileInput.addEventListener('change', (e) => {
+                if (e.target.files && e.target.files[0]) handleFile(e.target.files[0]);
+            });
+
+            window.addEventListener('resize', setupCanvas);
+            wheelContainer.addEventListener('dblclick', startSpinSequence);
+            
+            window.addEventListener('keydown', (e) => {
+                const activeEl = document.activeElement;
+                const isTyping = activeEl.tagName === 'INPUT' || activeEl.isContentEditable;
+
+                if (isTyping || isModalOpen) return;
+
+                switch (e.key) {
+                    case 'e': case 'E':
+                        e.preventDefault();
+                        const isHidden = editSection.classList.contains('max-h-0');
+                        editSection.classList.toggle('max-h-0', !isHidden);
+                        editSection.classList.toggle('opacity-0', !isHidden);
+                        editSection.classList.toggle('max-h-[1000px]', isHidden);
+                        editSection.classList.toggle('opacity-100', isHidden);
+                        if(isHidden) setTimeout(() => editSection.scrollIntoView({ behavior: 'smooth' }), 50);
+                        else mainTitle.scrollIntoView({ behavior: 'smooth' });
+                        break;
+                    case ' ': case 'PageUp': case 'PageDown':
+                        e.preventDefault();
+                        startSpinSequence();
+                        break;
+                }
+            });
+        };
+    </script>
+</body>
+</html>
